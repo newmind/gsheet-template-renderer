@@ -10,10 +10,16 @@ from .exceptions import (
     AuthenticationError,
     RateLimitError,
 )
+from .renderer import render_template, LoopContext
+from .sheet_client import SheetClient, CellData, SheetData
 
 __version__ = "0.1.0"
 __all__ = [
-    # Exceptions
+    "render_template",
+    "SheetClient",
+    "LoopContext",
+    "CellData",
+    "SheetData",
     "TemplateError",
     "TemplateSyntaxError",
     "TemplateRenderError",
@@ -21,8 +27,3 @@ __all__ = [
     "AuthenticationError",
     "RateLimitError",
 ]
-
-# TODO: Add these exports when implemented
-# from .renderer import render_template
-# from .sheet_client import SheetClient
-# __all__ += ["render_template", "SheetClient"]
