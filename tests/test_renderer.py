@@ -4,10 +4,12 @@ import pytest
 
 from gsheet_template_renderer.renderer import (
     LoopContext,
+    RenderContext,
     _process_rows,
     _process_row_variables,
     _find_matching_end,
     _find_if_branches,
+    _find_section_in_rows,
     _build_cell_updates,
 )
 from gsheet_template_renderer.parser import TokenType
@@ -378,3 +380,138 @@ class TestBuildCellUpdates:
         rows = [[{"value": "Bold text", "format": None, "text_format_runs": runs}]]
         result = _build_cell_updates(rows)
         assert result[0][0]["textFormatRuns"] == runs
+
+
+class TestFindSectionInRows:
+    def test_find_section(self):
+        rows = make_rows(
+            ["Header"],
+            ["{# define_section:mysection #}"],
+            ["Section content 1"],
+            ["Section content 2"],
+            ["{# enddefine_section #}"],
+            ["Footer"],
+        )
+        section_rows, error = _find_section_in_rows(rows, "mysection")
+        assert error is None
+        assert len(section_rows) == 2
+        assert section_rows[0][0]["value"] == "Section content 1"
+        assert section_rows[1][0]["value"] == "Section content 2"
+
+    def test_section_not_found(self):
+        rows = make_rows(["No section here"])
+        section_rows, error = _find_section_in_rows(rows, "missing")
+        assert error is not None
+        assert "define_section marker not found" in error
+        assert len(section_rows) == 0
+
+    def test_missing_end_marker(self):
+        rows = make_rows(
+            ["{# define_section:incomplete #}"],
+            ["Content"],
+        )
+        section_rows, error = _find_section_in_rows(rows, "incomplete")
+        assert error is not None
+        assert "enddefine_section marker not found" in error
+
+    def test_empty_section(self):
+        rows = make_rows(
+            ["{# define_section:empty #}"],
+            ["{# enddefine_section #}"],
+        )
+        section_rows, error = _find_section_in_rows(rows, "empty")
+        assert error is None
+        assert len(section_rows) == 0
+
+
+class TestIncludeSection:
+    def test_include_section_with_render_context(self):
+        main_rows = make_rows(
+            ["Before"],
+            ['{% include_section "SectionSheet" "header" %}'],
+            ["After"],
+        )
+        section_sheet_rows = make_rows(
+            ["{# define_section:header #}"],
+            ["Header Row 1"],
+            ["Header Row 2"],
+            ["{# enddefine_section #}"],
+        )
+        render_ctx = RenderContext(sheet_cache={"SectionSheet": section_sheet_rows})
+        output, _ = _process_rows(main_rows, {}, render_ctx)
+        assert len(output) == 4
+        assert output[0][0]["value"] == "Before"
+        assert output[1][0]["value"] == "Header Row 1"
+        assert output[2][0]["value"] == "Header Row 2"
+        assert output[3][0]["value"] == "After"
+
+    def test_include_section_with_variables(self):
+        main_rows = make_rows(
+            ['{% include_section "DataSheet" "item_row" %}'],
+        )
+        section_rows = make_rows(
+            ["{# define_section:item_row #}"],
+            ["{{ name }}", "{{ price }}"],
+            ["{# enddefine_section #}"],
+        )
+        render_ctx = RenderContext(sheet_cache={"DataSheet": section_rows})
+        output, _ = _process_rows(
+            main_rows, {"name": "Product", "price": 100}, render_ctx
+        )
+        assert len(output) == 1
+        assert output[0][0]["value"] == "Product"
+        assert output[0][1]["value"] == 100
+
+    def test_include_section_sheet_not_found(self):
+        main_rows = make_rows(
+            ['{% include_section "NonExistent" "section" %}'],
+        )
+        render_ctx = RenderContext(sheet_cache={})
+        output, _ = _process_rows(main_rows, {}, render_ctx)
+        assert len(output) == 2
+        assert "[ERROR]" in output[1][0]["value"]
+
+    def test_include_section_section_not_found(self):
+        main_rows = make_rows(
+            ['{% include_section "Sheet1" "missing" %}'],
+        )
+        render_ctx = RenderContext(sheet_cache={"Sheet1": make_rows(["No sections"])})
+        output, _ = _process_rows(main_rows, {}, render_ctx)
+        assert len(output) == 2
+        assert "[ERROR]" in output[1][0]["value"]
+
+    def test_include_section_variable_sheet_name(self):
+        main_rows = make_rows(
+            ['{% include_section sheet_var "data" %}'],
+        )
+        target_rows = make_rows(
+            ["{# define_section:data #}"],
+            ["Dynamic content"],
+            ["{# enddefine_section #}"],
+        )
+        render_ctx = RenderContext(sheet_cache={"DynamicSheet": target_rows})
+        output, _ = _process_rows(main_rows, {"sheet_var": "DynamicSheet"}, render_ctx)
+        assert len(output) == 1
+        assert output[0][0]["value"] == "Dynamic content"
+
+    def test_include_section_in_loop(self):
+        main_rows = make_rows(
+            ["{% for item in items %}"],
+            ['{% include_section "Templates" "row_template" %}'],
+            ["{% endfor %}"],
+        )
+        template_rows = make_rows(
+            ["{# define_section:row_template #}"],
+            ["{{ item.name }}"],
+            ["{# enddefine_section #}"],
+        )
+        render_ctx = RenderContext(sheet_cache={"Templates": template_rows})
+        output, _ = _process_rows(
+            main_rows,
+            {"items": [{"name": "A"}, {"name": "B"}, {"name": "C"}]},
+            render_ctx,
+        )
+        assert len(output) == 3
+        assert output[0][0]["value"] == "A"
+        assert output[1][0]["value"] == "B"
+        assert output[2][0]["value"] == "C"

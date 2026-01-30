@@ -3,6 +3,7 @@ Main renderer for Google Sheets templates.
 Processes template files and outputs rendered sheets with styles preserved.
 """
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from .sheet_client import SheetClient, SheetData, CellData
@@ -19,6 +20,40 @@ from .parser import (
 )
 from .expressions import evaluate_expression, resolve_path
 from .exceptions import TemplateSyntaxError, TemplateRenderError
+
+
+@dataclass
+class RenderContext:
+    """Context for rendering operations, providing access to sheets across the spreadsheet."""
+
+    client: SheetClient | None = None
+    spreadsheet_id: str = ""
+    sheet_cache: dict[str, list[list[dict]]] = field(default_factory=dict)
+
+    def get_sheet_rows(
+        self, sheet_name: str
+    ) -> tuple[list[list[dict]] | None, str | None]:
+        """
+        Get rows data for a sheet, using cache if available.
+
+        Returns:
+            Tuple of (rows_data, error_message). If successful, error_message is None.
+        """
+        if sheet_name in self.sheet_cache:
+            return self.sheet_cache[sheet_name], None
+
+        if self.client is None or not self.spreadsheet_id:
+            return None, "RenderContext not properly initialized"
+
+        try:
+            sheet_data = self.client.get_sheet_with_formatting(
+                self.spreadsheet_id, sheet_name
+            )
+            rows_data = _convert_to_rows_data(sheet_data)
+            self.sheet_cache[sheet_name] = rows_data
+            return rows_data, None
+        except Exception as e:
+            return None, f"Sheet '{sheet_name}' not found: {e}"
 
 
 class LoopContext:
@@ -103,21 +138,22 @@ def _render_sheet(
     3. Build batch update requests
     4. Execute batch update
     """
-    # Fetch sheet data with formatting
     sheet_data = client.get_sheet_with_formatting(spreadsheet_id, sheet_name)
 
     if not sheet_data.rows:
         return
 
-    # Convert CellData rows to internal format
     rows_data = _convert_to_rows_data(sheet_data)
-
-    # Collect merge information
     merges_by_row = _collect_merge_info(sheet_data)
 
-    # Process template and generate output rows
+    render_ctx = RenderContext(
+        client=client,
+        spreadsheet_id=spreadsheet_id,
+        sheet_cache={sheet_name: rows_data},
+    )
+
     output_rows, output_merges = _process_rows(
-        rows_data, data, sheet_data, merges_by_row
+        rows_data, data, render_ctx, merges_by_row
     )
 
     # Build batch update requests
@@ -227,25 +263,18 @@ def _collect_merge_info(sheet_data: SheetData) -> dict[int, list[dict]]:
 def _process_rows(
     rows_data: list[list[dict]],
     context: dict[str, Any],
-    sheet_data: SheetData | None = None,
+    render_ctx: RenderContext | None = None,
     merges_by_row: dict[int, list[dict]] | None = None,
 ) -> tuple[list[list[dict]], list[dict]]:
     """
     Process template rows and return output rows with merge information.
 
-    Handles for loops, if statements, set, and variable substitution.
-
-    Args:
-        rows_data: List of row data (0-based index)
-        context: Data context for variable evaluation
-        sheet_data: SheetData for section lookups
-        merges_by_row: Merge info by row index (0-based)
-
-    Returns:
-        Tuple of (output_rows, output_merges)
+    Handles for loops, if statements, set, include_section, and variable substitution.
     """
     if merges_by_row is None:
         merges_by_row = {}
+    if render_ctx is None:
+        render_ctx = RenderContext()
 
     output_rows = []
     output_merges = []
@@ -280,7 +309,6 @@ def _process_rows(
                 continue
 
             elif token.type == TokenType.INCLUDE_SECTION:
-                # Process include_section
                 if token.include_sheet_is_var:
                     sheet_name = resolve_path(context, token.include_sheet)
                     if sheet_name is None:
@@ -296,14 +324,30 @@ def _process_rows(
                 else:
                     sheet_name = token.include_sheet
 
-                # TODO: Implement section lookup across sheets
-                # For now, skip with error
-                output_rows.append(row)
-                error_row = _create_error_row(
-                    f"[ERROR] include_section not yet implemented for Google Sheets",
-                    len(row),
+                section_rows, error_msg = _get_section_rows(
+                    render_ctx, sheet_name, token.section_name
                 )
-                output_rows.append(error_row)
+
+                if error_msg:
+                    output_rows.append(row)
+                    error_row = _create_error_row(f"[ERROR] {error_msg}", len(row))
+                    output_rows.append(error_row)
+                else:
+                    processed_rows, processed_merges = _process_rows(
+                        section_rows, context, render_ctx, {}
+                    )
+                    current_output_start = len(output_rows)
+                    for merge in processed_merges:
+                        output_merges.append(
+                            {
+                                "start_row": current_output_start + merge["start_row"],
+                                "end_row": current_output_start + merge["end_row"],
+                                "start_col": merge["start_col"],
+                                "end_col": merge["end_col"],
+                            }
+                        )
+                    output_rows.extend(processed_rows)
+
                 row_idx += 1
                 continue
 
@@ -346,7 +390,7 @@ def _process_rows(
                     loop_context = {**context, token.loop_var: item, "loop": loop_obj}
                     # Recursively process body rows
                     processed_rows, processed_merges = _process_rows(
-                        body_rows, loop_context, sheet_data, body_merges
+                        body_rows, loop_context, render_ctx, body_merges
                     )
 
                     # Offset processed merges to current output position
@@ -391,7 +435,7 @@ def _process_rows(
                                 merges_by_row, start, end
                             )
                             processed_rows, processed_merges = _process_rows(
-                                body_rows, context, sheet_data, body_merges
+                                body_rows, context, render_ctx, body_merges
                             )
                             # Offset merges
                             current_output_start = len(output_rows)
@@ -416,7 +460,7 @@ def _process_rows(
                                 merges_by_row, start, end
                             )
                             processed_rows, processed_merges = _process_rows(
-                                body_rows, context, sheet_data, body_merges
+                                body_rows, context, render_ctx, body_merges
                             )
                             # Offset merges
                             current_output_start = len(output_rows)
@@ -475,9 +519,6 @@ def _extract_body_merges(
     body_start: int,
     body_end: int,
 ) -> dict[int, list[dict]]:
-    """
-    Extract merges for a body section, converting to relative indices.
-    """
     result: dict[int, list[dict]] = {}
 
     for row_idx, merges in merges_by_row.items():
@@ -486,6 +527,71 @@ def _extract_body_merges(
             result[relative_idx] = merges
 
     return result
+
+
+def _get_section_rows(
+    render_ctx: RenderContext,
+    sheet_name: str,
+    section_name: str,
+) -> tuple[list[list[dict]], str | None]:
+    """
+    Get rows from a defined section in another sheet.
+
+    Returns:
+        Tuple of (rows_data, error_message). If successful, error_message is None.
+    """
+    sheet_rows, error = render_ctx.get_sheet_rows(sheet_name)
+
+    if error:
+        return [], f"Sheet '{sheet_name}': {error}"
+
+    if sheet_rows is None:
+        return [], f"Sheet '{sheet_name}' not found"
+
+    section_rows, error = _find_section_in_rows(sheet_rows, section_name)
+
+    if error:
+        return [], f"{error} (sheet: {sheet_name})"
+
+    return section_rows, None
+
+
+def _find_section_in_rows(
+    rows_data: list[list[dict]],
+    section_name: str,
+) -> tuple[list[list[dict]], str | None]:
+    """Find a defined section in rows and return its content."""
+    start_idx = None
+    end_idx = None
+
+    for row_idx, row in enumerate(rows_data):
+        if not row:
+            continue
+
+        cell_value = row[0].get("value")
+        if cell_value is None:
+            continue
+
+        token = parse_cell(str(cell_value))
+        if token is None:
+            continue
+
+        if token.type == TokenType.DEFINE_SECTION:
+            if token.section_name == section_name and start_idx is None:
+                start_idx = row_idx
+
+        elif token.type == TokenType.ENDDEFINE_SECTION:
+            if start_idx is not None:
+                end_idx = row_idx
+                break
+
+    if start_idx is None:
+        return [], f"Section '{section_name}': define_section marker not found"
+
+    if end_idx is None:
+        return [], f"Section '{section_name}': enddefine_section marker not found"
+
+    return rows_data[start_idx + 1 : end_idx], None
 
 
 def _process_row_variables(row: list[dict], context: dict[str, Any]) -> list[dict]:
