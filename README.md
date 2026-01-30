@@ -2,7 +2,7 @@
 
 Jinja2 스타일 문법을 사용하여 Google Sheets 템플릿을 렌더링하는 Python 라이브러리입니다.
 
-> **Note**: 이 프로젝트는 [xlsx-template-renderer](../xlsx-template-renderer)의 Google Sheets 버전입니다.
+> **Note**: 이 프로젝트는 [xlsx-template-renderer](https://github.com/makestar/ax/xlsx-template-renderer)의 Google Sheets 버전입니다.
 
 ## 주요 기능
 
@@ -48,7 +48,7 @@ render_template(
 
 ## 문서
 
-- [템플릿 문법](docs/SYNTAX.md) - xlsx-template-renderer와 동일
+- [템플릿 문법](docs/SYNTAX.md)
 - [구현 계획](docs/PLAN.md)
 
 ## 개발

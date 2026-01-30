@@ -71,6 +71,27 @@ python examples/include_section_example.py
 
 ---
 
+### 4. richtext_merge_example.py - Rich Text + 병합 셀
+
+```bash
+python examples/richtext_merge_example.py
+```
+
+**테스트 기능:**
+- Rich Text 서식 보존: 굵게, 색상, 폰트 크기
+- Rich Text 내 `{{ variable }}` 치환 후 서식 유지
+- 가로 병합 셀: A1:D1, A9:C9
+- 세로 병합 셀: A10:A11, A14:A15
+- 병합 셀 + 배경색/정렬 서식
+- `{% for %}` 루프 내 데이터 처리
+- `{% if %}` 조건부 푸터
+
+**생성 파일:**
+- `richtext_merge_template` - 원본 템플릿 (Rich Text + 병합 설정)
+- `richtext_merge_output` - 렌더링 결과
+
+---
+
 ## 생성된 파일 확인
 
 Google Drive 폴더에서 확인:
