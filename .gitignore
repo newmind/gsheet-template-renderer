@@ -1,0 +1,78 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.cursor/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Environments
+.env
+.env.local
+*.env
+
+# Credentials (NEVER commit these!)
+credentials/
+*.json
+!package.json
+service_account*.json
+token.json
+authorized_user.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+*.xlsx
+!examples/*.xlsx
+output/
+
+# Logs
+*.log
+
+# Lock files (optional - remove if you want to commit)
+# uv.lock
