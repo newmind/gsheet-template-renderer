@@ -28,6 +28,8 @@ COMPARE_OPS = {
     ast.LtE: operator.le,
     ast.Gt: operator.gt,
     ast.GtE: operator.ge,
+    ast.In: lambda a, b: a in b,
+    ast.NotIn: lambda a, b: a not in b,
 }
 
 # String comparison operators (order matters: longer ones first)
